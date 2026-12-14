@@ -1142,6 +1142,16 @@
     font-size: 11px; color: var(--text-secondary);
   }
   .tile-sel-bar #tile-sel-info { flex: 1; min-width: 0; }
+  /* Divide-over-outputs dialog */
+  .dv-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; margin: 10px 0; font-size: 12px; }
+  .dv-grid > span:nth-child(odd) { color: var(--text-secondary); }
+  .dv-grid .dv-in { display: flex; align-items: center; gap: 6px; }
+  .dv-grid input[type="number"] { width: 78px; }
+  .dv-preview { margin: 10px 0 6px; padding: 8px; border-radius: 8px; background: var(--bg-input); border: 1px solid var(--border-input); }
+  .dv-preview svg { display: block; width: 100%; height: auto; }
+  .dv-note { font-size: 11px; line-height: 1.5; color: var(--text-secondary); margin: 4px 0; }
+  .dv-note.warn { color: var(--zone-amber); }
+  .dv-note.ok { color: var(--zone-green); }
   /* Parts of a split screen: pick which part to edit */
   .adv-parts { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
   .adv-parts-h { font-size: 10.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--zone-blue); }
@@ -1691,6 +1701,9 @@
           <div class="btn-row">
             <button id="rebuild-grid" data-i18n="rebuild_grid">Rebuild this screen's grid</button>
           </div>
+          <div class="btn-row">
+            <button class="divide-btn" data-i18n="divide_btn" data-i18n-title="divide_btn_title" title="Cut this screen into parts, one per output">✂ Divide over outputs</button>
+          </div>
         </div>
 
         <div id="advanced-config" style="display: none;">
@@ -1748,6 +1761,7 @@
             <label><input type="checkbox" id="adv-snap-enabled" checked /> <span data-i18n="snap">Snap</span></label>
             <input type="number" id="adv-snap-size" value="8" min="1" max="200" />
             <button id="adv-clear-all" data-i18n="clear_all">Clear all</button>
+            <button class="divide-btn" data-i18n="divide_btn" data-i18n-title="divide_btn_title" title="Cut this screen into parts, one per output">✂ Divide over outputs</button>
           </div>
           <div class="tile-sel-bar" id="tile-sel-bar">
             <span id="tile-sel-info"></span>
@@ -2171,6 +2185,21 @@ const I18N = {
     split_selection_title: 'Make the selected tiles a separate screen (Part 2), e.g. to put it on another output',
     split_need_rest: 'Leave at least one tile unselected to split the screen.',
     tiles_select_hint: 'Drag across empty space to select tiles',
+    divide_btn: '✂ Divide over outputs',
+    divide_btn_title: 'Cut this screen into parts, one per output',
+    divide_title: 'Divide screen over outputs',
+    divide_info: 'Cuts this screen into equal parts, each on its own output at (0,0). The cut is pixel-exact: a tile that a cut runs through is split, and every piece keeps its tile number and colour, so the outputs together still show one picture.',
+    divide_screen: 'Screen',
+    divide_parts: 'Parts (columns × rows)',
+    divide_output_size: 'Output size',
+    divide_go: '✂ Divide',
+    divide_summary: '{n} part(s) of {w} × {h} px',
+    divide_on_tiles: '✓ The cuts fall on tile edges.',
+    divide_through_tiles: '⚠ A cut runs through tiles; those tiles are split pixel-exact over two outputs.',
+    divide_uneven: 'The last column / row is smaller: {w} × {h} px.',
+    divide_outputs_reuse: '{name} becomes {w} × {h} with part 1; {k} new output(s) are added.',
+    divide_outputs_new: '{k} new output(s) of {w} × {h} are added; {name} keeps its other screens.',
+    divide_too_many: 'Too many parts (maximum 64).',
     parts_title: 'Parts of this screen',
     part_click_hint: 'click to edit',
     split_need_sel: 'Select the tiles for Part 2 first: drag across empty space',
@@ -2486,6 +2515,21 @@ const I18N = {
     split_selection_title: 'Maak van de geselecteerde tegels een apart scherm (Part 2), bijv. om het op een andere output te zetten',
     split_need_rest: 'Laat minstens één tegel niet geselecteerd om het scherm te splitsen.',
     tiles_select_hint: 'Sleep over een lege plek om tegels te selecteren',
+    divide_btn: '✂ Verdeel over outputs',
+    divide_btn_title: 'Knip dit scherm in delen, één per output',
+    divide_title: 'Scherm verdelen over outputs',
+    divide_info: 'Knipt dit scherm in gelijke delen, elk op een eigen output op (0,0). De knip is pixel-precies: een tegel waar een kniplijn door loopt wordt verdeeld, en elk stuk houdt zijn tegelnummer en kleur, zodat de outputs samen weer één beeld vormen.',
+    divide_screen: 'Scherm',
+    divide_parts: 'Delen (kolommen × rijen)',
+    divide_output_size: 'Output-maat',
+    divide_go: '✂ Verdeel',
+    divide_summary: '{n} deel/delen van {w} × {h} px',
+    divide_on_tiles: '✓ De kniplijnen vallen op tegelranden.',
+    divide_through_tiles: '⚠ Een kniplijn loopt door tegels heen; die tegels worden pixel-precies over twee outputs verdeeld.',
+    divide_uneven: 'De laatste kolom / rij is kleiner: {w} × {h} px.',
+    divide_outputs_reuse: '{name} wordt {w} × {h} met deel 1; er komen {k} nieuwe output(s) bij.',
+    divide_outputs_new: 'Er komen {k} nieuwe output(s) van {w} × {h} bij; {name} houdt zijn andere schermen.',
+    divide_too_many: 'Te veel delen (maximaal 64).',
     parts_title: 'Delen van dit scherm',
     part_click_hint: 'klik om te bewerken',
     split_need_sel: 'Selecteer eerst de tegels voor Part 2: sleep over een lege plek',
@@ -2916,6 +2960,49 @@ function getTileType(s, typeId) {
 function overlayFrameCanvas(s, bbX, bbY, bbW, bbH) {
   const f = s.overlayFrame;
   return f ? { x: s.offsetX + f.x, y: s.offsetY + f.y, w: f.w, h: f.h } : { x: bbX, y: bbY, w: bbW, h: bbH };
+}
+
+// Tile numbers in Edit mode ("col,row", Map tile -> label). The column is
+// decided by x (using the most common tile width, so columns line up even with
+// differing tile heights); within a column the tiles are numbered top-to-bottom,
+// so every tile — including a half-height one — gets the next running row
+// number (1,1 / 1,2 / 1,3 …).
+function advancedTileLabels(s) {
+  const labels = new Map();
+  const tiles = s.placedTiles || [];
+  if (!tiles.length) return labels;
+  const bb = getAdvancedBBox(s);
+  // Reference column width = the most frequently used tile width.
+  const wCounts = {};
+  let refW = 0, bestN = 0;
+  tiles.forEach(pt => {
+    const t = getTileType(s, pt.typeId);
+    if (!t) return;
+    wCounts[t.w] = (wCounts[t.w] || 0) + 1;
+    if (wCounts[t.w] > bestN) { bestN = wCounts[t.w]; refW = t.w; }
+  });
+  if (!refW) refW = s.tileW || 56;
+  const byCol = {};
+  tiles.forEach(pt => {
+    const t = getTileType(s, pt.typeId);
+    if (!t) return;
+    const col = Math.floor((pt.x + t.w / 2 - bb.minX) / refW);
+    (byCol[col] = byCol[col] || []).push(pt);
+  });
+  Object.keys(byCol).forEach(colKey => {
+    const col = parseInt(colKey, 10);
+    byCol[colKey].sort((a, b) => a.y - b.y).forEach((pt, i) => labels.set(pt, `${col + 1},${i + 1}`));
+  });
+  return labels;
+}
+// Store each tile's number + checker colour on the tile itself (pt.cell), so
+// the pieces of a split / divided screen keep the numbering and colours of the
+// whole screen. Tiles that already carry one keep it.
+function freezeTileCells(s) {
+  const tiles = s.placedTiles || [];
+  if (tiles.every(pt => pt.cell)) return;
+  const labels = advancedTileLabels(s), isA = advancedCheckerIsA(s);
+  tiles.forEach(pt => { if (!pt.cell) pt.cell = { label: labels.get(pt), a: !!isA.get(pt) }; });
 }
 
 // Checker mode in advanced: which placed tiles get colour A (Map tile -> bool).
@@ -4024,7 +4111,12 @@ function drawOverviewStatic(ctx, L) {
         state.logos = savedLogos.filter(l => l.id !== overviewOverlayDrag.id);
       }
     }
+    // Overlays only show inside their own output (as in the exported PNG), so
+    // e.g. the pieces of a divided screen's info box don't spill over the gaps.
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, c.canvasW, c.canvasH); ctx.clip();
     drawLogos(ctx, c.canvasW, c.canvasH);
+    ctx.restore();
     if (savedItems) state.placedItems = savedItems;
     if (savedLogos) state.logos = savedLogos;
     ctx.restore();
@@ -5339,13 +5431,15 @@ function drawScreenAdvanced(ctx, s, cw, ch, accent) {
   const bbW = bb.w;
   const bbH = bb.h;
   
-  // Pre-compute right/bottom edges for inset detection
-  // For each tile, check if its right edge is at bb.maxX (i.e. it's on the right outer edge)
-  // and similarly for bottom
+  // Pre-compute right/bottom edges for inset detection: a tile on the right /
+  // bottom outer edge gets the 2px inset. For a split / divided screen that is
+  // the edge of the whole screen, so there is no gap where two parts meet.
+  const edgeR = s.overlayFrame ? s.overlayFrame.x + s.overlayFrame.w : bb.maxX;
+  const edgeB = s.overlayFrame ? s.overlayFrame.y + s.overlayFrame.h : bb.maxY;
   s.placedTiles.forEach(pt => {
     const t = getTileType(s, pt.typeId);
-    pt._isRightEdge = (pt.x + t.w >= bb.maxX - 1);
-    pt._isBottomEdge = (pt.y + t.h >= bb.maxY - 1);
+    pt._isRightEdge = (pt.x + t.w >= edgeR - 1);
+    pt._isBottomEdge = (pt.y + t.h >= edgeB - 1);
   });
   
   // All tiles use the screen's colours / gradient settings.
@@ -5380,7 +5474,7 @@ function drawScreenAdvanced(ctx, s, cw, ch, accent) {
     if (pt._isBottomEdge) y1 -= INSET;
     
     if (gradientMode === 'checker') {
-      ctx.fillStyle = checkerIsA.get(pt) ? s.colorA : s.colorB;
+      ctx.fillStyle = (pt.cell ? pt.cell.a : checkerIsA.get(pt)) ? s.colorA : s.colorB;
     } else if (gradientMode === 'per_tile') {
       let gx1, gy1, gx2, gy2;
       if (gradientDir === 'horizontal')      { gx1=x0; gy1=y0; gx2=x1; gy2=y0; }
@@ -5397,42 +5491,44 @@ function drawScreenAdvanced(ctx, s, cw, ch, accent) {
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
   });
 
+  // Grid lines between tiles (subtle), same as grid mode
+  if (state.display.showGridLines) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1;
+    s.placedTiles.forEach(pt => {
+      const t = getTileType(s, pt.typeId);
+      const x0 = s.offsetX + pt.x, y0 = s.offsetY + pt.y;
+      const x1 = x0 + t.w - (pt._isRightEdge ? INSET : 0);
+      const y1 = y0 + t.h - (pt._isBottomEdge ? INSET : 0);
+      if (!pt.cut) { ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1); return; }
+      // a piece of a cut tile: no line along the cut, so the seam stays clean
+      const L = x0 + 0.5, R = x1 - 0.5, Tp = y0 + 0.5, B = y1 - 0.5;
+      ctx.beginPath();
+      if (!pt.cut.t) { ctx.moveTo(L, Tp); ctx.lineTo(R, Tp); }
+      if (!pt.cut.b) { ctx.moveTo(L, B); ctx.lineTo(R, B); }
+      if (!pt.cut.l) { ctx.moveTo(L, Tp); ctx.lineTo(L, B); }
+      if (!pt.cut.r) { ctx.moveTo(R, Tp); ctx.lineTo(R, B); }
+      ctx.stroke();
+    });
+  }
+
   // ============ TILE COORDINATES ============
-  // Number tiles per column. The column is decided by x (using the most common
-  // tile width, so columns line up even with differing tile heights); within a
-  // column the tiles are numbered top-to-bottom, so every tile — including a
-  // half-height one — gets the next running row number (1,1 / 1,2 / 1,3 …).
+  // See advancedTileLabels; pieces of a split / divided screen keep the number
+  // of the whole screen (pt.cell), so the numbering runs on across the parts.
   if (state.display.showCoords) {
-    // Reference column width = the most frequently used tile width.
-    const wCounts = {};
-    let refW = 0, bestN = 0;
-    s.placedTiles.forEach(pt => {
-      const t = getTileType(s, pt.typeId);
-      if (!t) return;
-      wCounts[t.w] = (wCounts[t.w] || 0) + 1;
-      if (wCounts[t.w] > bestN) { bestN = wCounts[t.w]; refW = t.w; }
-    });
-    if (!refW) refW = s.tileW || 56;
-    // Group tiles into columns.
-    const byCol = {};
-    s.placedTiles.forEach(pt => {
-      const t = getTileType(s, pt.typeId);
-      if (!t) return;
-      const col = Math.floor((pt.x + t.w / 2 - bb.minX) / refW);
-      (byCol[col] = byCol[col] || []).push(pt);
-    });
+    const labels = advancedTileLabels(s);
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    Object.keys(byCol).forEach(colKey => {
-      const col = parseInt(colKey, 10);
-      byCol[colKey].sort((a, b) => a.y - b.y).forEach((pt, i) => {
-        const t = getTileType(s, pt.typeId);
-        // Font from the tile's smaller dimension so it fits a half-height tile.
-        const fs = Math.max(8, Math.min(20, Math.floor(Math.min(t.w, t.h) / 4.5)));
-        ctx.font = `500 ${fs}px sans-serif`;
-        ctx.fillText(`${col + 1},${i + 1}`, s.offsetX + pt.x + t.w / 2, s.offsetY + pt.y + t.h / 2);
-      });
+    s.placedTiles.forEach(pt => {
+      const t = getTileType(s, pt.typeId);
+      if (!t) return;
+      const label = pt.cell ? pt.cell.label : labels.get(pt);
+      if (!label) return;
+      // Font from the tile's smaller dimension so it fits a half-height tile.
+      const fs = Math.max(8, Math.min(20, Math.floor(Math.min(t.w, t.h) / 4.5)));
+      ctx.font = `500 ${fs}px sans-serif`;
+      ctx.fillText(label, s.offsetX + pt.x + t.w / 2, s.offsetY + pt.y + t.h / 2);
     });
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -5478,10 +5574,15 @@ function drawScreenAdvanced(ctx, s, cw, ch, accent) {
   }
   
   // ============ SCREEN OUTLINE (around BB) ============
+  // For a split / divided screen: around the whole screen, so there is no
+  // line where two parts meet.
+  // Only the stretch that runs along this part's own tiles is drawn.
+  ctx.save();
+  if (s.overlayFrame) { ctx.beginPath(); ctx.rect(bbX, bbY, bbW, bbH); ctx.clip(); }
   if (state.display.showScreenOutline) {
     ctx.strokeStyle = accent;
     ctx.lineWidth = 3;
-    ctx.strokeRect(bbX + 1.5, bbY + 1.5, bbW - 3, bbH - 3);
+    ctx.strokeRect(ovf.x + 1.5, ovf.y + 1.5, ovf.w - 3, ovf.h - 3);
   }
 
   // ============ SCREEN ORIGIN (0,0) COORD ============
@@ -5489,10 +5590,11 @@ function drawScreenAdvanced(ctx, s, cw, ch, accent) {
     drawScreenOrigin(ctx, bbX, bbY, cw, accent);
   }
 
-  // ============ CENTER TEXT ============
+  // ============ CENTER TEXT ============ (whole screen, like the overlays)
   if (state.display.showScreenCenterText) {
-    drawCenterText(ctx, accent, bbX, bbY, bbW, bbH);
+    drawCenterText(ctx, accent, ovf.x, ovf.y, ovf.w, ovf.h);
   }
+  ctx.restore();
   
   // ============ RULERS ============
   if (state.display.showRulers) {
@@ -5512,13 +5614,14 @@ function drawPmScreenInfoItem(ctx, item) {
   if (!s) return;
   const { x, y, w, h } = item;
   const bb = getScreenBBoxCanvas(s);
-  const resText = bb ? `${bb.w} × ${bb.h} px` : '';
+  // A divided screen's box keeps the original screen's name + resolution
+  const resText = item.frozen ? item.frozen.res : (bb ? `${bb.w} × ${bb.h} px` : '');
   const accent = state.project.accent || '#2590ce';
   const titleFs = Math.max(10, Math.round(h * 0.28));
   const subFs = Math.round(titleFs * 0.55);
   const resFs = Math.round(titleFs * 0.7);
   const lineGap = Math.round(titleFs * 0.18);
-  const line1 = screenDisplayName(s);
+  const line1 = item.frozen ? item.frozen.name : screenDisplayName(s);
   const line2 = state.project.name;
   const line3 = resText;
   const totalH = titleFs + lineGap + subFs + lineGap + resFs;
@@ -6895,6 +6998,7 @@ function splitTileSelection() {
   if (!sel.size) return;
   if (sel.size >= s.placedTiles.length) { alert(T('split_need_rest')); return; }
   ensureDefaultTileType(s);
+  freezeTileCells(s); // parts keep the tile numbers + colours of the whole screen
   if (!s.overlayFrame) {
     const bb = getAdvancedBBox(s);
     s.overlayFrame = { x: bb.minX, y: bb.minY, w: bb.w, h: bb.h };
@@ -6938,6 +7042,233 @@ function splitTileSelection() {
   updateTileSelUI();
   scheduleRender();
 }
+// ===== ✂ Divide a screen over outputs =====
+// Cuts a screen into a grid of parts of W × H px (e.g. 7680×2560 → 2 × 2 parts
+// of 3840×1280), one part per output at (0,0). The cut is pixel-exact: a tile
+// that a cut runs through is split into pieces, and every piece keeps the tile
+// number and colour of the whole screen (pt.cell); circle / cross / screen-wide
+// gradient use the whole screen (overlayFrame). So the outputs side by side
+// show exactly the original screen. The parts are an ordinary split group
+// (Part 1 = top-left, row by row), listed under "Parts of this screen".
+
+// Tile rectangles of a screen in screen-local px (grid or Edit mode).
+function screenTileRects(s) {
+  const out = [];
+  if (s.advancedMode) {
+    ensureDefaultTileType(s);
+    (s.placedTiles || []).forEach(pt => { const t = getTileType(s, pt.typeId); out.push({ x: pt.x, y: pt.y, w: t.w, h: t.h }); });
+  } else if (s.active) {
+    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) {
+      if (s.active[r] && s.active[r][c]) out.push({ x: c * s.tileW, y: r * s.tileH, w: gridColW(s, c), h: gridRowH(s, r) });
+    }
+  }
+  return out;
+}
+function rectsBox(rects) {
+  if (!rects.length) return null;
+  const x0 = Math.min(...rects.map(r => r.x)), y0 = Math.min(...rects.map(r => r.y));
+  const x1 = Math.max(...rects.map(r => r.x + r.w)), y1 = Math.max(...rects.map(r => r.y + r.h));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+function openDivideDialog() {
+  const s = activeScreen();
+  if (!s) return;
+  const rects = screenTileRects(s);
+  const box = rectsBox(rects);
+  if (!box) return;
+  const c0 = state.canvases.find(c => c.id === state.activeCanvasId);
+  const reuse = state.screens.length === 1;
+  const bodyHTML = `
+    <div class="modal-sub">${T('divide_info')}</div>
+    <div class="dv-grid">
+      <span>${T('divide_screen')}</span><b style="font-family:var(--mono)">${box.w} × ${box.h} px</b>
+      <span>${T('divide_parts')}</span><span class="dv-in"><input type="number" id="dv-cols" min="1" max="16" value="2" /> × <input type="number" id="dv-rows" min="1" max="16" value="2" /></span>
+      <span>${T('divide_output_size')}</span><span class="dv-in"><input type="number" id="dv-w" min="1" /> × <input type="number" id="dv-h" min="1" /></span>
+    </div>
+    <div class="dv-preview" id="dv-preview"></div>
+    <div class="dv-note" id="dv-summary"></div>
+    <div class="dv-note" id="dv-tiles"></div>
+    <div class="dv-note" id="dv-uneven"></div>
+    <div class="dv-note" id="dv-outputs"></div>`;
+  let W = 0, H = 0;
+  const { root } = openModal({
+    title: T('divide_title'),
+    bodyHTML,
+    primaryLabel: T('divide_go'),
+    onPrimary: () => {
+      const cols = Math.ceil(box.w / W), rows = Math.ceil(box.h / H);
+      if (!(W > 0 && H > 0) || cols * rows > 64) { alert(T('divide_too_many')); return false; }
+      divideScreenOverOutputs(s, W, H);
+    },
+  });
+  root.querySelector('.modal-box').style.maxWidth = '560px';
+  const $r = id => root.querySelector('#' + id);
+  const update = () => {
+    const cols = Math.ceil(box.w / W), rows = Math.ceil(box.h / H), n = cols * rows;
+    const cutsX = [], cutsY = [];
+    for (let i = 1; i < cols; i++) cutsX.push(box.x + i * W);
+    for (let j = 1; j < rows; j++) cutsY.push(box.y + j * H);
+    const through = rects.some(r => cutsX.some(x => r.x < x && x < r.x + r.w) || cutsY.some(y => r.y < y && y < r.y + r.h));
+    // preview: tiles faint, cut lines + part numbers
+    const pw = 500, ph = Math.max(60, Math.min(220, Math.round(pw * box.h / box.w)));
+    const sc = Math.min(pw / box.w, ph / box.h);
+    const ox = (pw - box.w * sc) / 2, oy = (ph - box.h * sc) / 2;
+    const accent = state.project.accent || '#2590ce';
+    let svg = `<svg viewBox="0 0 ${pw} ${ph}" xmlns="http://www.w3.org/2000/svg">`;
+    rects.forEach(r => { svg += `<rect x="${(ox + (r.x - box.x) * sc).toFixed(1)}" y="${(oy + (r.y - box.y) * sc).toFixed(1)}" width="${Math.max(0.5, r.w * sc - 0.3).toFixed(1)}" height="${Math.max(0.5, r.h * sc - 0.3).toFixed(1)}" fill="${s.colorA || accent}" opacity="0.55"/>`; });
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const cx = ox + (c * W + Math.min(W, box.w - c * W) / 2) * sc, cy = oy + (r * H + Math.min(H, box.h - r * H) / 2) * sc;
+      svg += `<text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" font-size="15" font-weight="700" fill="#fff" stroke="#000" stroke-width="3" paint-order="stroke">${r * cols + c + 1}</text>`;
+    }
+    cutsX.forEach(x => { const sx = ox + (x - box.x) * sc; svg += `<line x1="${sx}" y1="${oy}" x2="${sx}" y2="${oy + box.h * sc}" stroke="${accent}" stroke-width="2" stroke-dasharray="6 4"/>`; });
+    cutsY.forEach(y => { const sy = oy + (y - box.y) * sc; svg += `<line x1="${ox}" y1="${sy}" x2="${ox + box.w * sc}" y2="${sy}" stroke="${accent}" stroke-width="2" stroke-dasharray="6 4"/>`; });
+    svg += `<rect x="${ox}" y="${oy}" width="${box.w * sc}" height="${box.h * sc}" fill="none" stroke="${accent}" stroke-width="1.5"/></svg>`;
+    $r('dv-preview').innerHTML = svg;
+    $r('dv-summary').textContent = T('divide_summary').replace('{n}', n).replace('{w}', W).replace('{h}', H);
+    const tl = $r('dv-tiles');
+    tl.textContent = n > 1 ? (through ? T('divide_through_tiles') : T('divide_on_tiles')) : '';
+    tl.className = 'dv-note ' + (through ? 'warn' : 'ok');
+    const lastW = box.w - (cols - 1) * W, lastH = box.h - (rows - 1) * H;
+    $r('dv-uneven').textContent = (lastW < W || lastH < H) ? T('divide_uneven').replace('{w}', lastW).replace('{h}', lastH) : '';
+    $r('dv-outputs').textContent = (reuse ? T('divide_outputs_reuse').replace('{k}', n - 1) : T('divide_outputs_new').replace('{k}', n))
+      .replace('{name}', canvasDisplayName(c0)).replace('{w}', W).replace('{h}', H);
+    $r('dv-cols').value = cols; $r('dv-rows').value = rows; $r('dv-w').value = W; $r('dv-h').value = H;
+    root.querySelector('[data-act="ok"]').disabled = n < 2 || n > 64;
+  };
+  const fromCount = () => {
+    const cols = Math.max(1, Math.min(16, parseInt($r('dv-cols').value) || 1));
+    const rows = Math.max(1, Math.min(16, parseInt($r('dv-rows').value) || 1));
+    W = Math.ceil(box.w / cols); H = Math.ceil(box.h / rows);
+    update();
+  };
+  const fromSize = () => {
+    W = Math.max(1, parseInt($r('dv-w').value) || 1);
+    H = Math.max(1, parseInt($r('dv-h').value) || 1);
+    update();
+  };
+  $r('dv-cols').onchange = fromCount; $r('dv-rows').onchange = fromCount;
+  $r('dv-w').onchange = fromSize; $r('dv-h').onchange = fromSize;
+  fromCount();
+}
+function divideScreenOverOutputs(s, W, H) {
+  closeAdvancedEnlarge();
+  tileSel.tiles.clear();
+  captureActiveCanvas();
+  const c0 = state.canvases.find(c => c.id === state.activeCanvasId);
+  if (!c0 || !c0.screens.includes(s)) return;
+  // Grid screens become free tiles; remember the grid numbers + checker colours.
+  if (!s.advancedMode) {
+    const cells = new Map();
+    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) {
+      if (s.active[r] && s.active[r][c]) cells.set(`${c * s.tileW},${r * s.tileH}`, { label: `${c + 1},${r + 1}`, a: (r + c) % 2 === 0 });
+    }
+    convertScreenToAdvanced(s);
+    s.placedTiles.forEach(pt => { const g = cells.get(`${pt.x},${pt.y}`); if (g) pt.cell = { label: g.label, a: g.a }; });
+  }
+  ensureDefaultTileType(s);
+  freezeTileCells(s);
+  const bb = getAdvancedBBox(s);
+  const box = { x: bb.minX, y: bb.minY, w: bb.w, h: bb.h };
+  const cols = Math.ceil(box.w / W), rows = Math.ceil(box.h / H);
+  const frame = s.overlayFrame || { x: box.x, y: box.y, w: box.w, h: box.h };
+  const base = screenDisplayName(s);
+  const group = 'sg_' + Date.now();
+  const parts = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const rect = { x: box.x + c * W, y: box.y + r * H, w: Math.min(W, box.w - c * W), h: Math.min(H, box.h - r * H) };
+    const types = JSON.parse(JSON.stringify(s.tileTypes));
+    const typeFor = (w, h, orig) => {
+      if (w === orig.w && h === orig.h) return orig.id;
+      let t = types.find(tt => tt.w === w && tt.h === h);
+      if (!t) { t = { id: nextTileTypeId(), name: `✂ ${w}×${h}`, w, h }; types.push(t); }
+      return t.id;
+    };
+    const pieces = [];
+    s.placedTiles.forEach(pt => {
+      const t = getTileType(s, pt.typeId);
+      const x0 = Math.max(pt.x, rect.x), y0 = Math.max(pt.y, rect.y);
+      const x1 = Math.min(pt.x + t.w, rect.x + rect.w), y1 = Math.min(pt.y + t.h, rect.y + rect.h);
+      if (x1 <= x0 || y1 <= y0) return;
+      const piece = { id: nextPlacedTileId(), x: x0, y: y0, typeId: typeFor(x1 - x0, y1 - y0, t) };
+      if (pt.cell) piece.cell = { label: pt.cell.label, a: pt.cell.a };
+      // sides where the cut runs through the tile (no grid line there)
+      const cut = { l: x0 > pt.x, r: x1 < pt.x + t.w, t: y0 > pt.y, b: y1 < pt.y + t.h };
+      if (cut.l || cut.r || cut.t || cut.b) piece.cut = cut;
+      pieces.push(piece);
+    });
+    if (!pieces.length) continue;
+    const part = JSON.parse(JSON.stringify(Object.assign({}, s, { placedTiles: [] })));
+    part.placedTiles = pieces;
+    part.tileTypes = types;
+    part.offsetX = -rect.x;            // the part's cut rect lands at (0,0) on its output
+    part.offsetY = -rect.y;
+    part.overlayFrame = { x: frame.x, y: frame.y, w: frame.w, h: frame.h };
+    part.splitGroup = group;
+    part.splitBase = base;
+    part.partNo = parts.length + 1;
+    part.label = `${base} – ${T('part_label')}\u00a0${part.partNo}`;
+    delete part._infoBB;
+    parts.push(part);
+  }
+  if (parts.length < 2) return;
+  // Outputs: reuse this output for part 1 when the screen was alone on it,
+  // otherwise all parts get new outputs (inserted right after this one).
+  const reuse = c0.screens.length === 1;
+  // Overlays are not changed: every output is a window on the original
+  // picture, so it gets the overlays that fall inside it, moved along with its
+  // part. The screen's info box keeps the original name + resolution and is
+  // cut over the outputs just like the circle.
+  const origItems = c0.placedItems.filter(it => it.type !== 'screeninfo' || it.screenId === s.id);
+  const origLogos = c0.logos || [];
+  const infoText = { name: base, res: `${box.w} × ${box.h} px` };
+  const windowed = (part) => {
+    const dx = part.offsetX - s.offsetX, dy = part.offsetY - s.offsetY;
+    const inWin = o => o.x + dx < W && o.x + o.w + dx > 0 && o.y + dy < H && o.y + o.h + dy > 0;
+    const items = origItems.filter(inWin).map(it => {
+      const n = JSON.parse(JSON.stringify(it));
+      n.id = nextPmItemId();
+      n.x += dx; n.y += dy;
+      if (n.type === 'screeninfo') { n.screenId = part.id; n.frozen = infoText; n._userSized = true; }
+      return n;
+    });
+    const logos = origLogos.filter(inWin).map(l => { const n = rebuildLogoObj(l); n.x += dx; n.y += dy; return n; });
+    return { items, logos };
+  };
+  c0.screens = c0.screens.filter(x => x !== s);
+  c0.placedItems = c0.placedItems.filter(it => !(it.type === 'screeninfo' && it.screenId === s.id));
+  if (c0.activeScreenId === s.id) c0.activeScreenId = c0.screens.length ? c0.screens[0].id : null;
+  let insertAt = state.canvases.indexOf(c0) + 1;
+  const targets = parts.map((part, i) => {
+    let c;
+    if (i === 0 && reuse) {
+      c = c0;
+      c.canvasW = W; c.canvasH = H;
+    } else {
+      c = {
+        id: nextCanvasId(), name: '',
+        canvasW: W, canvasH: H, canvasBg: c0.canvasBg,
+        screens: [], activeScreenId: null, placedItems: [], logos: [],
+        selectedLogoId: null, selectedOverlay: null,
+      };
+      state.canvases.splice(insertAt++, 0, c);
+    }
+    part.id = Math.max(0, ...c.screens.map(x => x.id)) + 1;
+    c.screens.push(part);
+    c.activeScreenId = part.id;
+    const win = windowed(part);
+    if (c === c0) { c.placedItems = win.items; c.logos = win.logos; }   // the whole picture moved
+    else { c.placedItems.push(...win.items); c.logos.push(...win.logos); }
+    c.selectedLogoId = null; c.selectedOverlay = null;
+    return c;
+  });
+  // Show the result: first part active, all outputs side by side
+  state.activeCanvasId = targets[0].id;
+  loadCanvasIntoWorking(targets[0]);
+  state.activeScreenId = parts[0].id;
+  refreshAfterCanvasChange();
+  setViewMode('all');
+}
+
 // Place a new tile of the selected type centred on (x, y) (screen-local).
 function placeTileAt(s, x, y) {
   ensureDefaultTileType(s);
@@ -8695,7 +9026,7 @@ function renderAdvancedCanvas() {
     const sh = t.h * scale;
     // Screen colours; if checker, alternate like the main render
     const mode = s.gradientMode || 'checker';
-    const fillCol = (mode === 'checker' && !checkerIsA.get(pt)) ? s.colorB : s.colorA;
+    const fillCol = (mode === 'checker' && !(pt.cell ? pt.cell.a : checkerIsA.get(pt))) ? s.colorB : s.colorA;
     
     if (mode === 'per_tile') {
       const dir = s.gradientDir || 'horizontal';
@@ -9223,6 +9554,7 @@ function wireUp() {
   // Add tile type
   $('add-tile-type-btn').onclick = addTileType;
   if ($('tile-split-btn')) $('tile-split-btn').onclick = splitTileSelection;
+  document.querySelectorAll('.divide-btn').forEach(b => { b.onclick = openDivideDialog; });
   // Tile presets (reusable, named)
   if ($('tile-preset-add')) $('tile-preset-add').onclick = () => { const v = $('tile-preset-select').value; if (v) addTileTypeFromPreset(v); };
   if ($('tile-preset-del')) $('tile-preset-del').onclick = () => { const v = $('tile-preset-select').value; if (v) deleteTilePreset(v); };
