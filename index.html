@@ -605,7 +605,7 @@
   }
   /* Reusable modal dialog */
   .modal-backdrop {
-    position: fixed; inset: 0; z-index: 1000;
+    position: fixed; inset: 0; z-index: 1200; /* above the large tile editor (1100) */
     background: rgba(0,0,0,0.55);
     display: flex; align-items: center; justify-content: center;
     padding: 24px;
@@ -1557,6 +1557,13 @@
           <path d="M14 17.5h7M17.5 14v7"/>
         </svg>
       </button>
+      <button class="tool-btn" id="tt-cut" data-tip="Cut: drag a lasso over tiles to cut them off as a separate part" data-i18n-tip="tool_cut" data-tool="cut">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="6" cy="6" r="3"/>
+          <circle cx="6" cy="18" r="3"/>
+          <path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"/>
+        </svg>
+      </button>
       <div class="tt-sep"></div>
       <button class="tool-btn active" id="tt-snap" data-tip="Snap on" aria-pressed="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -2200,6 +2207,7 @@ const I18N = {
     divide_outputs_reuse: '{name} becomes {w} × {h} with part 1; {k} new output(s) are added.',
     divide_outputs_new: '{k} new output(s) of {w} × {h} are added; {name} keeps its other screens.',
     divide_too_many: 'Too many parts (maximum 64).',
+    tool_cut: 'Cut: drag a lasso over tiles to cut them off as a separate part',
     parts_title: 'Parts of this screen',
     part_click_hint: 'click to edit',
     split_need_sel: 'Select the tiles for Part 2 first: drag across empty space',
@@ -2530,6 +2538,7 @@ const I18N = {
     divide_outputs_reuse: '{name} wordt {w} × {h} met deel 1; er komen {k} nieuwe output(s) bij.',
     divide_outputs_new: 'Er komen {k} nieuwe output(s) van {w} × {h} bij; {name} houdt zijn andere schermen.',
     divide_too_many: 'Te veel delen (maximaal 64).',
+    tool_cut: 'Knippen: sleep een lasso over tegels om ze als apart deel af te knippen',
     parts_title: 'Delen van dit scherm',
     part_click_hint: 'klik om te bewerken',
     split_need_sel: 'Selecteer eerst de tegels voor Part 2: sleep over een lege plek',
@@ -2774,6 +2783,9 @@ function applyTranslations() {
   });
   document.querySelectorAll('[data-i18n-title]').forEach(el => {
     el.title = T(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll('[data-i18n-tip]').forEach(el => {
+    el.setAttribute('data-tip', T(el.dataset.i18nTip));
   });
   // Update language switcher button visuals
   document.querySelectorAll('.lang-btn').forEach(btn => {
@@ -5609,7 +5621,19 @@ function drawScreenAdvanced(ctx, s, cw, ch, accent) {
 // Helper to extract center-text drawing so it's reusable
 // Per-screen info overlay: screen label + project name + BB resolution
 // Screen info overlay renderer — draggable/resizable box (item.x/y/w/h), linked to a screen via item.screenId
+// A cut / divided screen's info box (item.frozen) is shared by its parts: each
+// part draws it only over its own tiles, so the pieces together form the box.
 function drawPmScreenInfoItem(ctx, item) {
+  const s = state.screens.find(sc => sc.id === item.screenId);
+  if (!(item.frozen && s && s.advancedMode && s.placedTiles && s.placedTiles.length)) { drawPmScreenInfoItemBody(ctx, item); return; }
+  ctx.save();
+  const region = new Path2D();
+  s.placedTiles.forEach(pt => { const t = getTileType(s, pt.typeId); region.rect(s.offsetX + pt.x, s.offsetY + pt.y, t.w, t.h); });
+  ctx.clip(region);
+  drawPmScreenInfoItemBody(ctx, item);
+  ctx.restore();
+}
+function drawPmScreenInfoItemBody(ctx, item) {
   const s = state.screens.find(sc => sc.id === item.screenId);
   if (!s) return;
   const { x, y, w, h } = item;
@@ -6995,8 +7019,31 @@ function splitTileSelection() {
   const s = activeScreen();
   if (!s || !s.advancedMode) return;
   const sel = tileSelOf(s);
-  if (!sel.size) return;
-  if (sel.size >= s.placedTiles.length) { alert(T('split_need_rest')); return; }
+  const part = splitScreenTiles(s, sel);
+  if (!part) return;
+  sel.clear();
+  state.activeScreenId = part.id;
+  refreshAfterSplit();
+}
+function refreshAfterSplit() {
+  renderScreenTabs();
+  syncScreenToUI();
+  updateModeUI();
+  renderTileTypesList();
+  renderAdvancedCanvas();
+  renderStats();
+  renderCanvasList();
+  updateTileSelUI();
+  scheduleRender();
+}
+// Cut the given tiles of an Edit-mode screen off into a new screen, in place
+// on the same output. Returns the new part (or null). The overlays are cut
+// along: circle / cross use the whole screen (overlayFrame), and the info box
+// stays the original one (name + resolution of the whole screen), each part
+// showing the piece over its own tiles.
+function splitScreenTiles(s, sel) {
+  if (!sel.size) return null;
+  if (sel.size >= s.placedTiles.length) { alert(T('split_need_rest')); return null; }
   ensureDefaultTileType(s);
   freezeTileCells(s); // parts keep the tile numbers + colours of the whole screen
   if (!s.overlayFrame) {
@@ -7014,7 +7061,11 @@ function splitTileSelection() {
   // Next free part number across all outputs
   const all = state.screens.concat(...(state.canvases || []).filter(c => c.id !== state.activeCanvasId).map(c => c.screens || []));
   const nextNo = 1 + Math.max(...all.filter(x => x.splitGroup === s.splitGroup).map(x => x.partNo || 1));
-  const hadInfo = hasScreenInfo(s);
+  const infos = state.placedItems.filter(it => it.type === 'screeninfo' && it.screenId === s.id);
+  infos.forEach(it => {
+    if (!it.frozen) it.frozen = { name: s.splitBase, res: `${s.overlayFrame.w} × ${s.overlayFrame.h} px` };
+    it._userSized = true;
+  });
   const selIdx = [];
   s.placedTiles.forEach((pt, i) => { if (sel.has(pt)) selIdx.push(i); });
   const part = JSON.parse(JSON.stringify(s));
@@ -7025,22 +7076,88 @@ function splitTileSelection() {
   part.selectedTileTypeId = s.selectedTileTypeId;
   delete part._infoBB;
   s.placedTiles = s.placedTiles.filter(pt => !sel.has(pt));
-  sel.clear();
+  delete s._infoBB; // the info box stays where it is (no re-centring on the smaller part)
   state.screens.push(part);
-  if (hadInfo) {
-    addScreenInfoItem(part);     // its own info box (name + resolution), centred on Part 2
-    state.selectedOverlay = null;
+  infos.forEach(it => {
+    const n = JSON.parse(JSON.stringify(it));
+    n.id = nextPmItemId();
+    n.screenId = part.id;
+    state.placedItems.push(n);
+  });
+  return part;
+}
+
+// Grid screen -> free tiles, keeping the grid's tile numbers + checker colours.
+function gridToFreeTiles(s) {
+  if (s.advancedMode) return;
+  const cells = new Map();
+  for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) {
+    if (s.active[r] && s.active[r][c]) cells.set(`${c * s.tileW},${r * s.tileH}`, { label: `${c + 1},${r + 1}`, a: (r + c) % 2 === 0 });
   }
+  convertScreenToAdvanced(s);
+  s.placedTiles.forEach(pt => { const g = cells.get(`${pt.x},${pt.y}`); if (g) pt.cell = { label: g.label, a: g.a }; });
+}
+
+// ===== ✂ Cut tool (toolbar) =====
+// Drag a lasso over a screen on the main canvas: the whole tiles whose centre
+// falls inside are cut off as a new part ("… – Part 2", …), in place, with the
+// same colours; the overlays are cut along (see splitScreenTiles). Works on
+// grid and Edit screens alike.
+let cutGesture = null; // { mode: 'pending'|'lasso', startX, startY, curX, curY, cx, cy } canvas coords
+function cutRectOf(g) {
+  return { x0: Math.min(g.startX, g.curX), y0: Math.min(g.startY, g.curY), x1: Math.max(g.startX, g.curX), y1: Math.max(g.startY, g.curY) };
+}
+// The screen with the most whole tiles inside the lasso, with those tiles.
+function cutTargetOf(g) {
+  const r = cutRectOf(g);
+  let best = null;
+  state.screens.forEach(sc => {
+    const tiles = screenTileRects(sc).filter(t => {
+      const cx = sc.offsetX + t.x + t.w / 2, cy = sc.offsetY + t.y + t.h / 2;
+      return cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1;
+    });
+    if (tiles.length && (!best || tiles.length > best.tiles.length || (tiles.length === best.tiles.length && sc === activeScreen()))) best = { s: sc, tiles };
+  });
+  return best;
+}
+function drawCutPreview(ctx) {
+  if (!cutGesture || cutGesture.mode !== 'lasso') return;
+  const r = cutRectOf(cutGesture);
+  const tg = cutTargetOf(cutGesture);
+  const lw = Math.max(2, Math.round(state.project.canvasW / 900));
+  ctx.save();
+  if (tg) tg.tiles.forEach(t => {
+    const x = tg.s.offsetX + t.x, y = tg.s.offsetY + t.y;
+    ctx.fillStyle = 'rgba(242,114,143,0.38)';
+    ctx.fillRect(x, y, t.w, t.h);
+    ctx.strokeStyle = '#f2728f';
+    ctx.lineWidth = lw;
+    ctx.strokeRect(x + lw / 2, y + lw / 2, t.w - lw, t.h - lw);
+  });
+  ctx.fillStyle = 'rgba(242,114,143,0.10)';
+  ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+  ctx.strokeStyle = '#f2728f';
+  ctx.lineWidth = lw;
+  ctx.setLineDash([lw * 4, lw * 3]);
+  ctx.strokeRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+  ctx.restore();
+}
+function applyCut(g) {
+  const tg = cutTargetOf(g);
+  if (!tg) return;
+  const sc = tg.s;
+  if (tg.tiles.length >= screenTileRects(sc).length) { alert(T('split_need_rest')); return; }
+  gridToFreeTiles(sc);
+  const r = cutRectOf(g);
+  const sel = new Set(sc.placedTiles.filter(pt => {
+    const t = getTileType(sc, pt.typeId);
+    const cx = sc.offsetX + pt.x + t.w / 2, cy = sc.offsetY + pt.y + t.h / 2;
+    return cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1;
+  }));
+  const part = splitScreenTiles(sc, sel);
+  if (!part) return;
   state.activeScreenId = part.id;
-  renderScreenTabs();
-  syncScreenToUI();
-  updateModeUI();
-  renderTileTypesList();
-  renderAdvancedCanvas();
-  renderStats();
-  renderCanvasList();
-  updateTileSelUI();
-  scheduleRender();
+  refreshAfterSplit();
 }
 // ===== ✂ Divide a screen over outputs =====
 // Cuts a screen into a grid of parts of W × H px (e.g. 7680×2560 → 2 × 2 parts
@@ -7157,14 +7274,7 @@ function divideScreenOverOutputs(s, W, H) {
   const c0 = state.canvases.find(c => c.id === state.activeCanvasId);
   if (!c0 || !c0.screens.includes(s)) return;
   // Grid screens become free tiles; remember the grid numbers + checker colours.
-  if (!s.advancedMode) {
-    const cells = new Map();
-    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) {
-      if (s.active[r] && s.active[r][c]) cells.set(`${c * s.tileW},${r * s.tileH}`, { label: `${c + 1},${r + 1}`, a: (r + c) % 2 === 0 });
-    }
-    convertScreenToAdvanced(s);
-    s.placedTiles.forEach(pt => { const g = cells.get(`${pt.x},${pt.y}`); if (g) pt.cell = { label: g.label, a: g.a }; });
-  }
+  gridToFreeTiles(s);
   ensureDefaultTileType(s);
   freezeTileCells(s);
   const bb = getAdvancedBBox(s);
@@ -7288,7 +7398,7 @@ function selectToolGlobal(tool) {
     b.classList.toggle('active', b.dataset.tool === tool);
   });
   const cv = $('canvas');
-  if (cv) cv.style.cursor = tool === 'move' ? 'grab' : 'default';
+  if (cv) cv.style.cursor = tool === 'move' ? 'grab' : (tool === 'cut' ? 'crosshair' : 'default');
 }
 let activeSnapGuides = []; // [{type:'v'|'h', pos, from, to}] in logical coords, for preview render
 
@@ -7463,6 +7573,12 @@ function attachCanvasDragHandlers() {
   canvas.onmousedown = (e) => {
     if (state.viewMode === 'all') { if (e.button === 0) handleOverviewMouseDown(e); return; }
     const { x, y } = getCanvasCoords(e);
+    // Cut tool: start a lasso (Alt still moves screens)
+    if (activeTool === 'cut' && e.button === 0 && !e.altKey) {
+      e.preventDefault();
+      cutGesture = { mode: 'pending', startX: x, startY: y, curX: x, curY: y, cx: e.clientX, cy: e.clientY };
+      return;
+    }
     // Move tool (or Alt held) grabs a screen and moves it (priority over tile painting)
     if (activeTool === 'move' || e.altKey) {
       const sc = findScreenAt(x, y);
@@ -7571,6 +7687,13 @@ function attachCanvasDragHandlers() {
     if (state.viewMode === 'all') return; // overview handles its own drag via window listeners
     const { x, y } = getCanvasCoords(e);
     updateViewMeta(x, y);
+    // Cut tool lasso
+    if (cutGesture) {
+      if (cutGesture.mode === 'pending' && Math.hypot(e.clientX - cutGesture.cx, e.clientY - cutGesture.cy) >= 4) cutGesture.mode = 'lasso';
+      cutGesture.curX = x; cutGesture.curY = y;
+      renderNow();
+      return;
+    }
     // Edit mode: lasso / moving the selection (main canvas)
     if (tileGesture && tileGesture.src === 'main') {
       const s2 = tileGesture.s;
@@ -7681,7 +7804,7 @@ function attachCanvasDragHandlers() {
           const h = hit.handle;
           canvas.style.cursor = (h === 'nw' || h === 'se') ? 'nwse-resize' : 'nesw-resize';
         }
-      } else if (activeTool === 'tile' && (findScreenTileAt(x, y) || (activeScreen() && activeScreen().advancedMode))) {
+      } else if (activeTool === 'cut' || (activeTool === 'tile' && (findScreenTileAt(x, y) || (activeScreen() && activeScreen().advancedMode)))) {
         canvas.style.cursor = 'crosshair';
       } else {
         canvas.style.cursor = 'default';
@@ -7717,6 +7840,13 @@ function attachCanvasDragHandlers() {
   };
   canvas.onmouseup = () => {
     if (state.viewMode === 'all') return; // overview drag ends via its own window listener
+    if (cutGesture) {
+      const g = cutGesture;
+      cutGesture = null;
+      if (g.mode === 'lasso') applyCut(g);
+      renderNow();
+      return;
+    }
     const wasDragging = dragState || screenDragState;
     dragState = null; paintState = null;
     if (screenDragState) { screenDragState = null; activeSnapGuides = []; frozenCanvasBleed = null; renderStats(); canvas.style.cursor = 'default'; }
@@ -7724,6 +7854,7 @@ function attachCanvasDragHandlers() {
     if (wasDragging) { renderLogoList(); scheduleRender(); }
   };
   canvas.onmouseleave = () => {
+    if (cutGesture) { cutGesture = null; renderNow(); }
     const wasDragging = dragState || screenDragState;
     dragState = null; paintState = null;
     if (screenDragState) { screenDragState = null; activeSnapGuides = []; frozenCanvasBleed = null; renderStats(); canvas.style.cursor = 'default'; }
@@ -7782,6 +7913,7 @@ function drawSelectionOverlayOnPreview() {
   }
   drawLogoSelectionOverlay(ctx);
   drawTileSelection(ctx);
+  drawCutPreview(ctx);
   drawScreenDragGuides(ctx);
   ctx.restore();
 }
@@ -9567,6 +9699,7 @@ function wireUp() {
   // (hold Shift for 10px). Works in both grid and advanced mode.
   document.addEventListener('keydown', (e) => {
     // A tile selection (Edit mode) takes the keys first: arrows move the tiles.
+    if (e.key === 'Escape' && cutGesture) { cutGesture = null; renderNow(); return; } // cancel a cut lasso
     if (handleTileSelKeys(e)) return;
     const map = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const d = map[e.key];
