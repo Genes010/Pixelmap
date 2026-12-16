@@ -1142,6 +1142,7 @@
     font-size: 11px; color: var(--text-secondary);
   }
   .tile-sel-bar #tile-sel-info { flex: 1; min-width: 0; }
+  body.cut-tool #container-pixelmap .viewport { cursor: crosshair; } /* lasso can start around the canvas too */
   /* Divide-over-outputs dialog */
   .dv-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; margin: 10px 0; font-size: 12px; }
   .dv-grid > span:nth-child(odd) { color: var(--text-secondary); }
@@ -4319,6 +4320,7 @@ function overviewDragRender() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(overviewCache, 0, 0);
   drawOverviewDragOverlay(ctx);
+  drawCutPreview(ctx);
 }
 let overviewRAF = null;
 function overviewDragRenderRAF() {
@@ -7103,22 +7105,65 @@ function gridToFreeTiles(s) {
 // falls inside are cut off as a new part ("… – Part 2", …), in place, with the
 // same colours; the overlays are cut along (see splitScreenTiles). Works on
 // grid and Edit screens alike.
-let cutGesture = null; // { mode: 'pending'|'lasso', startX, startY, curX, curY, cx, cy } canvas coords
+// The lasso may start and end anywhere in the viewport (also outside the
+// canvas), so the outer tiles of a screen that fills its output can be cut;
+// once started it follows the mouse through window listeners. In "All
+// outputs" it works on the output it is dragged over.
+let cutGesture = null; // { mode: 'pending'|'lasso', overview, startX, startY, curX, curY, cx, cy } in view coords
 function cutRectOf(g) {
   return { x0: Math.min(g.startX, g.curX), y0: Math.min(g.startY, g.curY), x1: Math.max(g.startX, g.curX), y1: Math.max(g.startY, g.curY) };
+}
+// Screens the lasso can cut, with the offset from screen coords to view coords:
+// the active output in the normal view, every output in "All outputs".
+function cutScreensOf(g) {
+  if (!g.overview) return state.screens.map(sc => ({ s: sc, dx: 0, dy: 0, canvasId: state.activeCanvasId }));
+  const out = [];
+  (overviewLayout || []).forEach(cell => {
+    const c = state.canvases.find(cc => cc.id === cell.id);
+    if (!c) return;
+    const list = c.id === state.activeCanvasId ? state.screens : (c.screens || []);
+    list.forEach(sc => out.push({ s: sc, dx: cell.x, dy: cell.y, canvasId: c.id }));
+  });
+  return out;
 }
 // The screen with the most whole tiles inside the lasso, with those tiles.
 function cutTargetOf(g) {
   const r = cutRectOf(g);
   let best = null;
-  state.screens.forEach(sc => {
+  cutScreensOf(g).forEach(({ s: sc, dx, dy, canvasId }) => {
     const tiles = screenTileRects(sc).filter(t => {
-      const cx = sc.offsetX + t.x + t.w / 2, cy = sc.offsetY + t.y + t.h / 2;
+      const cx = dx + sc.offsetX + t.x + t.w / 2, cy = dy + sc.offsetY + t.y + t.h / 2;
       return cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1;
     });
-    if (tiles.length && (!best || tiles.length > best.tiles.length || (tiles.length === best.tiles.length && sc === activeScreen()))) best = { s: sc, tiles };
+    if (tiles.length && (!best || tiles.length > best.tiles.length || (tiles.length === best.tiles.length && sc === activeScreen()))) best = { s: sc, tiles, dx, dy, canvasId };
   });
   return best;
+}
+function cutRender() {
+  if (state.viewMode === 'all' && state.canvases.length > 1) overviewDragRenderRAF();
+  else renderNow();
+}
+function startCutGesture(e) {
+  const { x, y } = getCanvasCoords(e);
+  cutGesture = { mode: 'pending', overview: state.viewMode === 'all' && state.canvases.length > 1,
+    startX: x, startY: y, curX: x, curY: y, cx: e.clientX, cy: e.clientY };
+  const move = (ev) => {
+    if (!cutGesture) return;
+    if (cutGesture.mode === 'pending' && Math.hypot(ev.clientX - cutGesture.cx, ev.clientY - cutGesture.cy) >= 4) cutGesture.mode = 'lasso';
+    const q = getCanvasCoords(ev);
+    cutGesture.curX = q.x; cutGesture.curY = q.y;
+    cutRender();
+  };
+  const up = () => {
+    window.removeEventListener('mousemove', move);
+    window.removeEventListener('mouseup', up);
+    const g = cutGesture;
+    cutGesture = null;
+    if (g && g.mode === 'lasso') applyCut(g);
+    scheduleRender();
+  };
+  window.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', up);
 }
 function drawCutPreview(ctx) {
   if (!cutGesture || cutGesture.mode !== 'lasso') return;
@@ -7127,7 +7172,7 @@ function drawCutPreview(ctx) {
   const lw = Math.max(2, Math.round(state.project.canvasW / 900));
   ctx.save();
   if (tg) tg.tiles.forEach(t => {
-    const x = tg.s.offsetX + t.x, y = tg.s.offsetY + t.y;
+    const x = tg.dx + tg.s.offsetX + t.x, y = tg.dy + tg.s.offsetY + t.y;
     ctx.fillStyle = 'rgba(242,114,143,0.38)';
     ctx.fillRect(x, y, t.w, t.h);
     ctx.strokeStyle = '#f2728f';
@@ -7147,11 +7192,12 @@ function applyCut(g) {
   if (!tg) return;
   const sc = tg.s;
   if (tg.tiles.length >= screenTileRects(sc).length) { alert(T('split_need_rest')); return; }
+  if (tg.canvasId !== state.activeCanvasId) switchCanvas(tg.canvasId); // cut on the output it was dragged over
   gridToFreeTiles(sc);
   const r = cutRectOf(g);
   const sel = new Set(sc.placedTiles.filter(pt => {
     const t = getTileType(sc, pt.typeId);
-    const cx = sc.offsetX + pt.x + t.w / 2, cy = sc.offsetY + pt.y + t.h / 2;
+    const cx = tg.dx + sc.offsetX + pt.x + t.w / 2, cy = tg.dy + sc.offsetY + pt.y + t.h / 2;
     return cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1;
   }));
   const part = splitScreenTiles(sc, sel);
@@ -7394,6 +7440,7 @@ let activeTool = 'pointer'; // 'pointer' (default, no action) | 'move' (drag scr
 function selectToolGlobal(tool) {
   if (tool !== 'tile' && tileSel.tiles.size) { tileSel.tiles.clear(); updateTileSelUI(); scheduleRender(); }
   activeTool = tool;
+  document.body.classList.toggle('cut-tool', tool === 'cut');
   document.querySelectorAll('#tile-toolbar .tool-btn[data-tool]').forEach(b => {
     b.classList.toggle('active', b.dataset.tool === tool);
   });
@@ -7571,14 +7618,10 @@ function drawScreenDragGuides(ctx) {
 function attachCanvasDragHandlers() {
   const canvas = $('canvas');
   canvas.onmousedown = (e) => {
+    // Cut tool: start a lasso (Alt still moves screens)
+    if (activeTool === 'cut' && e.button === 0 && !e.altKey) { e.preventDefault(); startCutGesture(e); return; }
     if (state.viewMode === 'all') { if (e.button === 0) handleOverviewMouseDown(e); return; }
     const { x, y } = getCanvasCoords(e);
-    // Cut tool: start a lasso (Alt still moves screens)
-    if (activeTool === 'cut' && e.button === 0 && !e.altKey) {
-      e.preventDefault();
-      cutGesture = { mode: 'pending', startX: x, startY: y, curX: x, curY: y, cx: e.clientX, cy: e.clientY };
-      return;
-    }
     // Move tool (or Alt held) grabs a screen and moves it (priority over tile painting)
     if (activeTool === 'move' || e.altKey) {
       const sc = findScreenAt(x, y);
@@ -7687,13 +7730,7 @@ function attachCanvasDragHandlers() {
     if (state.viewMode === 'all') return; // overview handles its own drag via window listeners
     const { x, y } = getCanvasCoords(e);
     updateViewMeta(x, y);
-    // Cut tool lasso
-    if (cutGesture) {
-      if (cutGesture.mode === 'pending' && Math.hypot(e.clientX - cutGesture.cx, e.clientY - cutGesture.cy) >= 4) cutGesture.mode = 'lasso';
-      cutGesture.curX = x; cutGesture.curY = y;
-      renderNow();
-      return;
-    }
+    if (cutGesture) return; // the cut lasso follows the mouse via window listeners
     // Edit mode: lasso / moving the selection (main canvas)
     if (tileGesture && tileGesture.src === 'main') {
       const s2 = tileGesture.s;
@@ -7840,13 +7877,6 @@ function attachCanvasDragHandlers() {
   };
   canvas.onmouseup = () => {
     if (state.viewMode === 'all') return; // overview drag ends via its own window listener
-    if (cutGesture) {
-      const g = cutGesture;
-      cutGesture = null;
-      if (g.mode === 'lasso') applyCut(g);
-      renderNow();
-      return;
-    }
     const wasDragging = dragState || screenDragState;
     dragState = null; paintState = null;
     if (screenDragState) { screenDragState = null; activeSnapGuides = []; frozenCanvasBleed = null; renderStats(); canvas.style.cursor = 'default'; }
@@ -7854,7 +7884,6 @@ function attachCanvasDragHandlers() {
     if (wasDragging) { renderLogoList(); scheduleRender(); }
   };
   canvas.onmouseleave = () => {
-    if (cutGesture) { cutGesture = null; renderNow(); }
     const wasDragging = dragState || screenDragState;
     dragState = null; paintState = null;
     if (screenDragState) { screenDragState = null; activeSnapGuides = []; frozenCanvasBleed = null; renderStats(); canvas.style.cursor = 'default'; }
@@ -9686,6 +9715,14 @@ function wireUp() {
   // Add tile type
   $('add-tile-type-btn').onclick = addTileType;
   if ($('tile-split-btn')) $('tile-split-btn').onclick = splitTileSelection;
+  // Cut tool: the lasso may also start in the empty area around the canvas
+  const pmViewport = document.querySelector('#container-pixelmap .viewport');
+  if (pmViewport) pmViewport.addEventListener('mousedown', (e) => {
+    if (activeTool !== 'cut' || e.button !== 0 || e.altKey) return;
+    if (e.target !== pmViewport && !e.target.classList.contains('canvas-wrap')) return; // not on toolbars / buttons
+    e.preventDefault();
+    startCutGesture(e);
+  });
   document.querySelectorAll('.divide-btn').forEach(b => { b.onclick = openDivideDialog; });
   // Tile presets (reusable, named)
   if ($('tile-preset-add')) $('tile-preset-add').onclick = () => { const v = $('tile-preset-select').value; if (v) addTileTypeFromPreset(v); };
@@ -9699,7 +9736,7 @@ function wireUp() {
   // (hold Shift for 10px). Works in both grid and advanced mode.
   document.addEventListener('keydown', (e) => {
     // A tile selection (Edit mode) takes the keys first: arrows move the tiles.
-    if (e.key === 'Escape' && cutGesture) { cutGesture = null; renderNow(); return; } // cancel a cut lasso
+    if (e.key === 'Escape' && cutGesture) { cutGesture = null; scheduleRender(); return; } // cancel a cut lasso
     if (handleTileSelKeys(e)) return;
     const map = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const d = map[e.key];
