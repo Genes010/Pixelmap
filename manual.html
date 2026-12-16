@@ -194,6 +194,15 @@
     <li><strong>Clear all</strong> — remove all placed tiles.</li>
   </ul>
 
+  <h3>✂ Divide over outputs</h3>
+  <p>For a screen that is bigger than one output (e.g. a <code>7680 × 2560</code> wall on four <code>3840 × 1280</code> processor outputs): select the screen and click <strong>✂ Divide over outputs</strong> in Screen properties (Grid or Edit).</p>
+  <ul>
+    <li>Enter the <strong>output size</strong> (e.g. <code>3840 × 1280</code>) or the number of <strong>parts</strong> (e.g. <code>2 × 2</code>); the preview shows the cut lines and tells you whether they fall on tile edges.</li>
+    <li><strong>✂ Divide</strong> puts part 1 (top-left) on the current output (when the screen was alone on it) and adds an output per further part, each part at <code>(0, 0)</code>; then <strong>All outputs</strong> shows the result.</li>
+    <li>The cut is <strong>pixel-exact</strong>: a tile that a cut runs through is split, and every piece keeps its tile number and colour. Circle, cross, screen-wide gradient, the screen-info box (original name + resolution) and other overlays stay exactly where they were in the picture, so the outputs side by side show the original screen.</li>
+    <li>The parts are a normal split group (<em>“… – Part 1”</em> … <em>“Part 4”</em>), listed under <strong>Parts of this screen</strong> in the tile editor.</li>
+  </ul>
+
   <h2 id="enlarged-editor">Enlarged tile editor</h2>
   <p>Clicking <strong>Edit</strong> opens the tile editor in a large window (click <strong>Edit</strong> again to reopen it after closing). In that window:</p>
   <ul>
