@@ -2379,6 +2379,17 @@ const I18N = {
     dl_sel_outputs: 'Selected outputs',
     select_outputs_info: 'Choose which outputs to export. Each downloads at its own resolution.',
     no_radar_screens: 'No screens have a radar pulse yet. Add a radar pulse overlay to a screen first.',
+    seq_dest: 'Save to',
+    seq_dest_folder: 'Chosen folder',
+    seq_dest_zip: 'ZIP in Downloads',
+    seq_pick_folder: '📁 Choose folder…',
+    seq_no_folder: 'No folder chosen yet',
+    seq_folder_note: 'The PNG frames are written straight into this folder (a subfolder per screen), so there is nothing to unzip.',
+    seq_no_picker: 'Your browser cannot choose a folder (Chrome and Edge can), so the export goes to your downloads folder as a ZIP.',
+    seq_overwrite_q: 'These folders already contain a sequence. Replace it (the old frames are removed)?',
+    seq_writing: 'Writing',
+    seq_done_folder: 'Saved in “{name}”.',
+    seq_no_permission: 'No permission to write in this folder.',
     rendering: 'Rendering frame',
     zipping: 'Zipping...',
     auto_render: 'Auto-render',
@@ -2705,6 +2716,17 @@ const I18N = {
     dl_sel_outputs: 'Geselecteerde outputs',
     select_outputs_info: 'Kies welke outputs je wilt exporteren. Elke download op zijn eigen resolutie.',
     no_radar_screens: 'Nog geen schermen met een radar puls. Voeg eerst een radar puls overlay toe aan een scherm.',
+    seq_dest: 'Opslaan in',
+    seq_dest_folder: 'Gekozen map',
+    seq_dest_zip: 'ZIP in Downloads',
+    seq_pick_folder: '📁 Kies map…',
+    seq_no_folder: 'Nog geen map gekozen',
+    seq_folder_note: 'De PNG-frames komen direct in deze map (een submap per scherm), dus er hoeft niets uitgepakt te worden.',
+    seq_no_picker: 'Je browser kan geen map kiezen (Chrome en Edge wel), dus de export komt als ZIP in je downloadmap.',
+    seq_overwrite_q: 'Deze mappen bevatten al een sequence. Vervangen (de oude frames worden verwijderd)?',
+    seq_writing: 'Wegschrijven',
+    seq_done_folder: 'Opgeslagen in “{name}”.',
+    seq_no_permission: 'Geen toestemming om in deze map te schrijven.',
     rendering: 'Frame renderen',
     zipping: 'Zippen...',
     auto_render: 'Auto-render',
@@ -11274,6 +11296,8 @@ function openPngSequenceModal() {
   }));
   const curFps = parseInt(($('tp-video-fps') || {}).value) || 30;
   const curDur = parseFloat(($('tp-video-duration') || {}).value) || 4;
+  const canPick = typeof window.showDirectoryPicker === 'function';
+  const seqDest = canPick ? (seqDestPref() || 'folder') : 'zip';
   const bodyHTML = `
     ${screenCheckListHTML(items).replace('data-check-all', 'data-check-all data-seq')}
     <div style="border-top:1px solid var(--border-input); margin-top:10px; padding-top:10px;">
@@ -11290,6 +11314,23 @@ function openPngSequenceModal() {
         <span>${T('tp_video_duration')}</span>
         <span class="f-inputs"><input type="number" id="seq-dur" value="${curDur}" min="1" max="30" step="1" /> <span class="sep">${T('tp_video_seconds')}</span></span>
       </div>
+    </div>
+    <div style="border-top:1px solid var(--border-input); margin-top:10px; padding-top:10px;">
+      ${canPick ? `
+      <div class="modal-row" style="margin-top:0;">
+        <span>${T('seq_dest')}</span>
+        <select id="seq-dest">
+          <option value="folder"${seqDest === 'folder' ? ' selected' : ''}>${T('seq_dest_folder')}</option>
+          <option value="zip"${seqDest === 'zip' ? ' selected' : ''}>${T('seq_dest_zip')}</option>
+        </select>
+      </div>
+      <div id="seq-folder-box">
+        <div class="modal-row">
+          <button type="button" id="seq-pick" class="btn-ghost" style="padding:6px 12px;">${T('seq_pick_folder')}</button>
+          <span id="seq-folder-name" style="font-family:var(--mono); font-size:11px; color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
+        </div>
+        <div class="modal-sub" style="margin:0;">${T('seq_folder_note')}</div>
+      </div>` : `<div class="modal-sub" style="margin:0;">${T('seq_no_picker')}</div>`}
     </div>`;
   openModal({
     title: T('tp_export_png_seq'),
@@ -11301,14 +11342,95 @@ function openPngSequenceModal() {
       const fps = parseInt(root.querySelector('#seq-fps').value) || 30;
       const dur = parseFloat(root.querySelector('#seq-dur').value) || 4;
       const sessions = radarSessions.filter(s => ids.includes(s.id));
-      exportPngSequences(sessions, fps, dur);
+      const destSel = root.querySelector('#seq-dest');
+      if (!destSel || destSel.value === 'zip') { exportPngSequences(sessions, fps, dur, null); return; }
+      if (seqDirHandle) { exportPngSequences(sessions, fps, dur, seqDirHandle); return; }
+      // No folder yet: ask for one now (still inside the click), then export.
+      pickSeqFolder().then(h => { if (h) { root.remove(); exportPngSequences(sessions, fps, dur, h); } else showSeqFolder(root); });
+      return false;
     },
   });
-  wireCheckAll(document.querySelector('.modal-backdrop'));
+  const root = document.querySelector('.modal-backdrop');
+  wireCheckAll(root);
+  if (canPick) {
+    const sel = root.querySelector('#seq-dest');
+    const box = root.querySelector('#seq-folder-box');
+    const sync = () => { box.style.display = sel.value === 'folder' ? '' : 'none'; seqDestPref(sel.value); };
+    sel.onchange = sync;
+    root.querySelector('#seq-pick').onclick = () => { pickSeqFolder().then(() => showSeqFolder(root)); };
+    showSeqFolder(root);
+    sync();
+  }
 }
 
-// Render one radar-pulse PNG sequence per session into a single zip.
-async function exportPngSequences(sessions, fps, durationSec) {
+// ===== PNG sequence destination: a folder of the user's choice =====
+// Chrome / Edge can write straight into a folder (File System Access API); the
+// folder is remembered while the page is open, and the picker reopens at the
+// same place next time. Other browsers keep the ZIP download.
+let seqDirHandle = null;
+function seqDestPref(v) {
+  try { if (v) localStorage.setItem('genes_pixelmap_seq_dest', v); return localStorage.getItem('genes_pixelmap_seq_dest'); } catch (e) { return v || null; }
+}
+async function pickSeqFolder() {
+  try {
+    seqDirHandle = await window.showDirectoryPicker({ id: 'pixelmap-png-seq', mode: 'readwrite' });
+  } catch (e) { /* cancelled */ }
+  return seqDirHandle;
+}
+function showSeqFolder(root) {
+  const el = root && root.querySelector('#seq-folder-name');
+  if (el) el.textContent = seqDirHandle ? seqDirHandle.name : T('seq_no_folder');
+}
+// Write [{ filename: 'sub/name.png', data }] into a folder; a sequence folder
+// that already holds frames is emptied of its old frames first (after asking),
+// so no frames from an earlier, longer export are left behind.
+async function writeSeqFilesToFolder(rootDir, files, onProgress) {
+  const subs = [...new Set(files.map(f => f.filename.split('/').slice(0, -1).join('/')))];
+  const existing = [];
+  for (const sub of subs) {
+    let d = rootDir;
+    try { for (const part of sub.split('/').filter(Boolean)) d = await d.getDirectoryHandle(part); } catch (e) { continue; }
+    const old = [];
+    for await (const [name, h] of d.entries()) if (h.kind === 'file' && (/^radarpulse_\d+\.png$/.test(name) || name === 'README.txt')) old.push(name);
+    if (old.length) existing.push({ dir: d, sub, old });
+  }
+  if (existing.length) {
+    if (!confirm(T('seq_overwrite_q') + '\n\n' + existing.map(x => `${rootDir.name}/${x.sub}`).join('\n'))) return false;
+    for (const x of existing) for (const name of x.old) await x.dir.removeEntry(name);
+  }
+  const dirs = new Map();
+  const dirFor = async (sub) => {
+    if (dirs.has(sub)) return dirs.get(sub);
+    let d = rootDir;
+    for (const part of sub.split('/').filter(Boolean)) d = await d.getDirectoryHandle(part, { create: true });
+    dirs.set(sub, d);
+    return d;
+  };
+  for (let i = 0; i < files.length; i++) {
+    const parts = files[i].filename.split('/');
+    const name = parts.pop();
+    const d = await dirFor(parts.join('/'));
+    const fh = await d.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    await w.write(files[i].data);
+    await w.close();
+    if (onProgress && (i % 5 === 4 || i === files.length - 1)) onProgress(i + 1, files.length);
+  }
+  return true;
+}
+
+// Render one radar-pulse PNG sequence per session: into a single zip, or —
+// when dirHandle is given — straight into that folder (a subfolder per screen).
+async function exportPngSequences(sessions, fps, durationSec, dirHandle) {
+  if (dirHandle) {
+    // Ask for write access first, while the click that started this still counts
+    let perm = 'granted';
+    try {
+      if (dirHandle.queryPermission) perm = await dirHandle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted' && dirHandle.requestPermission) perm = await dirHandle.requestPermission({ mode: 'readwrite' });
+    } catch (e) { perm = 'denied'; }
+    if (perm !== 'granted') { tpSetVideoProgress(T('seq_no_permission')); return; }
+  }
   tpSetVideoButtonsDisabled(true);
   const wasAnimating = !!tpRadarRAF;
   tpStopRadarAnimation();
@@ -11331,6 +11453,16 @@ async function exportPngSequences(sessions, fps, durationSec) {
         allFiles.push({ filename: `${safe}/radarpulse_${String(i + 1).padStart(pad, '0')}.png`, data });
       });
       allFiles.push({ filename: `${safe}/README.txt`, data: new TextEncoder().encode(seqReadme(sess, frames.length, fps, durationSec, pad)) });
+    }
+    if (dirHandle) {
+      const ok = await writeSeqFilesToFolder(dirHandle, allFiles, (done, total) => {
+        tpSetVideoProgress(`${T('seq_writing')} ${done}/${total}`);
+      });
+      if (ok) {
+        tpSetVideoProgress(T('seq_done_folder').replace('{name}', dirHandle.name));
+        setTimeout(() => tpSetVideoProgress(null), 8000);
+      } else tpSetVideoProgress(null);
+      return;
     }
     tpSetVideoProgress(T('zipping'));
     const zipBlob = createZip(allFiles);
